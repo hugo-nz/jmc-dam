@@ -198,6 +198,21 @@ model Collection {
 
   owner  User              @relation(fields: [ownerId], references: [id])
   assets CollectionAsset[]
+  shares CollectionShare[]
+}
+
+// Time-limited link for agencies and photographers; no account needed.
+model CollectionShare {
+  id           String    @id @default(cuid())
+  collectionId String
+  token        String    @unique
+  label        String?
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdById  String
+  createdAt    DateTime  @default(now())
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
 }
 
 model CollectionAsset {

@@ -22,7 +22,7 @@ signature. See [`src/lib/rights.ts`](src/lib/rights.ts).
 
 ## Local development
 
-Requires Node 22+ and Docker.
+Requires Node 22+ and PostgreSQL 16 (Docker Compose provides PostgreSQL and MinIO). Without Docker, set `STORAGE_DRIVER="local"` and `EMAIL_DRIVER="log"` and point `DATABASE_URL` at any PostgreSQL 16.
 
 ```bash
 cp .env.example .env          # fill in Entra ID values
@@ -58,20 +58,46 @@ when `NODE_ENV=production`.
 | `npm run lint` | ESLint |
 | `npm run db:migrate` | Create or apply Prisma migrations |
 
+## Screens
+
+| Screen | What it does |
+| --- | --- |
+| Library | Search titles, tags, campus and custom metadata; filter by status, type, tag, collection, rights expiring |
+| Upload | Drag and drop, straight to storage; each upload starts as a draft |
+| Asset | Preview, per-channel share status with reasons, downloads, usage list, HubSpot/Meta copies, details and custom fields, tags, rights, collections, versions, history, approval |
+| Rights | Releases, licences and consent forms; withdraw consent (takes linked assets down immediately) |
+| People | Students, staff and talent; under-18 flag; consent history |
+| Collections | Curated sets, with time-limited guest links for agencies (web-size, rights-cleared assets only) |
+| Reports | Expired assets still in use, upcoming expiries, assets without rights, failed syncs; CSV export |
+| Admin | Users and roles, custom metadata fields, integration status, run scans on demand |
+
+## Background jobs (Sydney time)
+
+| Time | Job |
+| --- | --- |
+| On upload | Fingerprint, renditions (thumbnail, web, Meta feed and story), EXIF/GPS stripped from renditions |
+| On approval / new version | Sync to HubSpot Files (replace in place for new versions) |
+| 1:00 | HubSpot usage scan (site pages, landing pages, blog posts, marketing emails) and website crawl |
+| 1:30 | Meta ad creative scan |
+| 2:00 | Expire lapsed rights, remove platform copies, email 60/30/7-day warnings |
+| 3:00 | Mark usages not seen for 14 days as removed |
+
 ## Layout
 
 ```
-prisma/schema.prisma        assets, versions, rights, consent, distributions, usage, audit
+prisma/schema.prisma        assets, versions, rights, consent, distributions, usage, audit, guest links
+prisma/seed.ts              sample data with generated images
 src/lib/rights.ts           sharing rule (tested)
-src/lib/roles.ts            Entra group to role mapping and permissions (tested)
-src/lib/hubspot.ts          HubSpot Files API client
-src/lib/storage.ts          S3 signed upload and download links
-src/app/api/                upload, approval (queues HubSpot sync), share check, auth
-worker/jobs/                processing and renditions, HubSpot sync and removal, nightly expiry
+src/lib/usage.ts            usage matching helpers (tested)
+src/lib/hubspot.ts, meta.ts platform clients
+src/lib/enforcement.ts      take-down on expiry or consent withdrawal
+src/app/(app)/              signed-in screens
+src/app/share/              guest collection pages
+worker/jobs/                processing, HubSpot, Meta, usage scans, expiry
 ```
 
-## Status
+## Not yet verified against live services
 
-This is the foundation scaffold. Still to build: the full library UI (search,
-tagging, collections, rights screens), HubSpot and Meta usage scans, Meta sharing,
-video processing, email notifications and AWS infrastructure.
+The HubSpot and Meta clients follow the published APIs but have not been run
+against JMC's accounts. AWS infrastructure (ECS, RDS, S3, SES) is not yet defined
+as code.

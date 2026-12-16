@@ -1,9 +1,7 @@
-import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "@/lib/db";
-import { env } from "@/lib/env";
 import { deleteFile, replaceFile, uploadFile } from "@/lib/hubspot";
 import { checkShare } from "@/lib/rights";
-import { s3 } from "@/lib/storage";
+import { getObject } from "@/lib/storage";
 import type { HubspotRemoveJob, HubspotSyncJob } from "@/lib/queue";
 
 const PORTAL = "default";
@@ -38,8 +36,7 @@ export async function hubspotSync({ assetId }: HubspotSyncJob) {
 
   const rendition = version.renditions.find((r) => r.preset === "web");
   const key = rendition?.s3Key ?? version.s3Key;
-  const obj = await s3().send(new GetObjectCommand({ Bucket: env().S3_BUCKET, Key: key }));
-  const blob = new Blob([new Uint8Array(await obj.Body!.transformToByteArray())], { type: rendition?.mimeType ?? version.mimeType });
+  const blob = new Blob([new Uint8Array(await getObject(key))], { type: rendition?.mimeType ?? version.mimeType });
   const fileName = rendition ? version.originalName.replace(/\.\w+$/, ".jpg") : version.originalName;
 
   const live = asset.distributions[0];
@@ -52,13 +49,20 @@ export async function hubspotSync({ assetId }: HubspotSyncJob) {
     return;
   }
 
-  const file = await uploadFile(blob, fileName);
-  await prisma.distribution.create({
-    data: {
-      assetId, versionId: version.id, platform: "HUBSPOT", account: PORTAL,
-      externalId: file.id, externalUrl: file.url, status: "LIVE", pushedAt: new Date(),
-    },
-  });
+  try {
+    const file = await uploadFile(blob, fileName);
+    await prisma.distribution.create({
+      data: {
+        assetId, versionId: version.id, platform: "HUBSPOT", account: PORTAL,
+        externalId: file.id, externalUrl: file.url, status: "LIVE", pushedAt: new Date(),
+      },
+    });
+  } catch (e) {
+    await prisma.distribution.create({
+      data: { assetId, versionId: version.id, platform: "HUBSPOT", account: PORTAL, status: "FAILED", error: (e as Error).message },
+    });
+    throw e;
+  }
 }
 
 export async function hubspotRemove({ distributionId, permanent }: HubspotRemoveJob) {

@@ -94,3 +94,10 @@ describe("effectiveExpiry", () => {
     expect(effectiveExpiry([right({ expiryDate: null })])).toBeNull();
   });
 });
+
+describe("describeReason", async () => {
+  const { describeReason } = await import("./rights");
+  it("names the rights holder", () => {
+    expect(describeReason({ code: "EXPIRED", rightsId: "r1" }, { r1: "Sam Lee" })).toBe("Rights from Sam Lee have expired");
+  });
+});
