@@ -61,21 +61,29 @@ export const authOptions: NextAuthOptions = {
         const user = await prisma.user.upsert({
           where: { entraId },
           create: { entraId, email, name: String(claims.name ?? email), role, lastLoginAt: new Date() },
-          update: { email, role, lastLoginAt: new Date() },
+          // With group mapping configured, Entra is the source of truth for roles;
+          // otherwise roles are managed on the Admin screen.
+          update: { email, lastLoginAt: new Date(), ...(process.env.ENTRA_GROUP_ADMIN ? { role } : {}) },
         });
+        if (!user.active) throw new Error("This account has been deactivated in the DAM");
         token.userId = user.id;
         token.role = user.role;
       }
       return token;
     },
     async session({ session, token }) {
-      session.user.id = token.userId as string;
-      session.user.role = token.role as Role;
+      // Re-read role and status so Admin changes apply without signing out.
+      const user = token.userId ? await prisma.user.findUnique({ where: { id: token.userId } }) : null;
+      if (!user?.active) return { ...session, user: undefined } as unknown as typeof session;
+      session.user.id = user.id;
+      session.user.role = user.role;
+      session.user.name = user.name;
       return session;
     },
   },
 };
 
-export function getSession() {
-  return getServerSession(authOptions);
+export async function getSession() {
+  const session = await getServerSession(authOptions);
+  return session?.user?.id ? session : null;
 }

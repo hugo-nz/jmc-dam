@@ -1,10 +1,8 @@
 import { createHash } from "node:crypto";
-import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 import { prisma } from "@/lib/db";
-import { env } from "@/lib/env";
-import { s3 } from "@/lib/storage";
-import type { ProcessAssetJob } from "@/lib/queue";
+import { getObject, putObject } from "@/lib/storage";
+import { getBoss, QUEUES, type ProcessAssetJob } from "@/lib/queue";
 
 const IMAGE_PRESETS = [
   { preset: "thumbnail", width: 400, height: 400, fit: "inside" as const },
@@ -16,13 +14,13 @@ const IMAGE_PRESETS = [
 /** Fingerprint, read dimensions and build renditions for a new upload. */
 export async function processAsset({ versionId }: ProcessAssetJob) {
   const version = await prisma.assetVersion.findUniqueOrThrow({ where: { id: versionId } });
-  const obj = await s3().send(new GetObjectCommand({ Bucket: env().S3_BUCKET, Key: version.s3Key }));
-  const buf = Buffer.from(await obj.Body!.transformToByteArray());
+  const buf = await getObject(version.s3Key);
   const sha256 = createHash("sha256").update(buf).digest("hex");
 
   if (!version.mimeType.startsWith("image/")) {
     // TODO: video renditions with FFmpeg and metadata with ExifTool.
     await prisma.assetVersion.update({ where: { id: versionId }, data: { sha256 } });
+    await makeCurrent(version.assetId, versionId);
     return;
   }
 
@@ -31,7 +29,7 @@ export async function processAsset({ versionId }: ProcessAssetJob) {
     // Re-encoding strips EXIF, including GPS location, from shared renditions.
     const out = await sharp(buf).rotate().resize(p.width, p.height, { fit: p.fit }).jpeg({ quality: 85 }).toBuffer();
     const key = `renditions/${version.assetId}/${versionId}/${p.preset}.jpg`;
-    await s3().send(new PutObjectCommand({ Bucket: env().S3_BUCKET, Key: key, Body: out, ContentType: "image/jpeg" }));
+    await putObject(key, out, "image/jpeg");
     await prisma.rendition.upsert({
       where: { versionId_preset: { versionId, preset: p.preset } },
       create: { versionId, preset: p.preset, s3Key: key, mimeType: "image/jpeg" },
@@ -41,8 +39,26 @@ export async function processAsset({ versionId }: ProcessAssetJob) {
 
   await prisma.assetVersion.update({
     where: { id: versionId },
-    data: { sha256, width: meta.width, height: meta.height, perceptualHash: await averageHash(buf) },
+    data: { sha256, width: meta.width, height: meta.height, perceptualHash: await averageHash(buf), extracted: exifSummary(meta) },
   });
+  await makeCurrent(version.assetId, versionId);
+}
+
+/** Point the asset at its newest version and, if approved, refresh the HubSpot copy in place. */
+async function makeCurrent(assetId: string, versionId: string) {
+  const asset = await prisma.asset.update({ where: { id: assetId }, data: { currentVersionId: versionId } });
+  if (asset.status === "APPROVED") await (await getBoss()).send(QUEUES.hubspotSync, { assetId });
+}
+
+function exifSummary(meta: Metadata) {
+  return {
+    format: meta.format ?? null,
+    space: meta.space ?? null,
+    density: meta.density ?? null,
+    hasExif: Boolean(meta.exif),
+    hasGps: Boolean(meta.exif && meta.exif.includes(Buffer.from("GPS"))),
+    orientation: meta.orientation ?? null,
+  };
 }
 
 /** 64-bit average hash: finds resized or recompressed copies during usage scans. */

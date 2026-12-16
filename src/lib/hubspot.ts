@@ -53,3 +53,46 @@ export async function deleteFile(fileId: string, permanent = false): Promise<voi
   const path = permanent ? `${BASE}/files/${fileId}/gdpr-delete` : `${BASE}/files/${fileId}`;
   await check(await fetch(path, { method: "DELETE", headers: headers() }));
 }
+
+// ---------- Content (read-only, for usage tracking) ----------
+
+export type ContentKind = "WEB_PAGE" | "LANDING_PAGE" | "BLOG_POST" | "MARKETING_EMAIL";
+
+// Long-standing v3 list endpoints; all page with `after` and return `results`.
+const CONTENT_ENDPOINTS: Record<ContentKind, string> = {
+  WEB_PAGE: "https://api.hubapi.com/cms/v3/pages/site-pages",
+  LANDING_PAGE: "https://api.hubapi.com/cms/v3/pages/landing-pages",
+  BLOG_POST: "https://api.hubapi.com/cms/v3/blogs/posts",
+  MARKETING_EMAIL: "https://api.hubapi.com/marketing/v3/emails",
+};
+
+export interface ContentItem {
+  kind: ContentKind;
+  id: string;
+  title: string;
+  url: string | null;
+  raw: unknown;
+}
+
+/** Yields every page, landing page, blog post and marketing email, with its full JSON for scanning. */
+export async function* listContent(kind: ContentKind): AsyncGenerator<ContentItem> {
+  let after: string | undefined;
+  do {
+    const url = new URL(CONTENT_ENDPOINTS[kind]);
+    url.searchParams.set("limit", "100");
+    if (kind !== "MARKETING_EMAIL") url.searchParams.set("archived", "false");
+    if (after) url.searchParams.set("after", after);
+    const res = await check(await fetch(url, { headers: headers() }));
+    const body = (await res.json()) as { results?: Record<string, unknown>[]; paging?: { next?: { after?: string } } };
+    for (const r of body.results ?? []) {
+      yield {
+        kind,
+        id: String(r.id),
+        title: String(r.name ?? r.htmlTitle ?? r.subject ?? r.id),
+        url: (r.url as string) || (r.absoluteUrl as string) || null,
+        raw: r,
+      };
+    }
+    after = body.paging?.next?.after;
+  } while (after);
+}

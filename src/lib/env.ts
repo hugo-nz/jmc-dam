@@ -12,7 +12,7 @@ const schema = z.object({
   ENTRA_GROUP_CONTRIBUTOR: z.string().optional(),
   ENTRA_GROUP_PUBLISHER: z.string().optional(),
   AWS_REGION: z.string().default("ap-southeast-2"),
-  S3_BUCKET: z.string().min(1),
+  S3_BUCKET: z.string().default("jmc-dam"),
   S3_ENDPOINT: z.string().url().optional(), // MinIO in local development
   HUBSPOT_ACCESS_TOKEN: z.string().optional(),
   HUBSPOT_FOLDER_PATH: z.string().default("/DAM"),

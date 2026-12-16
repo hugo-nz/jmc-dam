@@ -89,3 +89,18 @@ export function effectiveExpiry(rights: RightsInput[]): Date | null {
 
 /** Days before expiry at which owners and rights managers are warned. */
 export const EXPIRY_WARNING_DAYS = [60, 30, 7] as const;
+
+
+/** Plain-English explanation of why an asset cannot be shared. */
+export function describeReason(r: ShareBlockReason, holderById: Record<string, string> = {}): string {
+  const who = "rightsId" in r ? holderById[r.rightsId] ?? "a rights record" : "";
+  switch (r.code) {
+    case "NOT_APPROVED": return `Asset is not approved (currently ${r.status.toLowerCase().replace("_", " ")})`;
+    case "NO_RIGHTS": return "No release, licence or consent is attached";
+    case "NOT_STARTED": return `Rights from ${who} have not started yet`;
+    case "EXPIRED": return `Rights from ${who} have expired`;
+    case "WITHDRAWN": return `${who} withdrew consent`;
+    case "CHANNEL_NOT_PERMITTED": return `Rights from ${who} don't cover this channel`;
+    case "GUARDIAN_SIGNATURE_MISSING": return `Release from ${who} needs a parent or guardian signature`;
+  }
+}
