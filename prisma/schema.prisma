@@ -1,0 +1,425 @@
+// JMC Academy DAM schema.
+// Rights are modelled separately from assets: one rights record (a release,
+// licence or consent form) can cover many assets, and one asset can depend on
+// several rights records. An asset may only be shared when every linked right
+// is current and permits the target channel (see src/lib/rights.ts).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- Users and roles ----------
+
+enum Role {
+  ADMIN
+  RIGHTS_MANAGER
+  CONTRIBUTOR
+  PUBLISHER
+  VIEWER
+}
+
+model User {
+  id          String    @id @default(cuid())
+  entraId     String    @unique // Microsoft Entra object ID (oid claim)
+  email       String    @unique
+  name        String
+  role        Role      @default(VIEWER)
+  active      Boolean   @default(true)
+  lastLoginAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  ownedAssets   Asset[]        @relation("AssetOwner")
+  uploads       AssetVersion[]
+  approvals     Approval[]
+  consentEvents ConsentEvent[]
+  collections   Collection[]
+  auditEntries  AuditLog[]
+  manualUsages  Usage[]
+}
+
+// ---------- Assets ----------
+
+enum AssetType {
+  IMAGE
+  VIDEO
+  AUDIO
+  DOCUMENT
+  OTHER
+}
+
+enum AssetStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  RESTRICTED
+  EXPIRED
+  ARCHIVED
+}
+
+model Asset {
+  id               String      @id @default(cuid())
+  title            String
+  description      String?
+  type             AssetType
+  status           AssetStatus @default(DRAFT)
+  ownerId          String
+  campus           String?
+  course           String?
+  currentVersionId String?     @unique
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  owner          User              @relation("AssetOwner", fields: [ownerId], references: [id])
+  currentVersion AssetVersion?     @relation("CurrentVersion", fields: [currentVersionId], references: [id])
+  versions       AssetVersion[]    @relation("AssetVersions")
+  tags           AssetTag[]
+  metadata       AssetMetadata[]
+  collections    CollectionAsset[]
+  rights         AssetRight[]
+  approvals      Approval[]
+  distributions  Distribution[]
+  usages         Usage[]
+
+  @@index([status])
+  @@index([type])
+}
+
+model AssetVersion {
+  id             String   @id @default(cuid())
+  assetId        String
+  versionNumber  Int
+  s3Key          String   @unique
+  originalName   String
+  mimeType       String
+  sizeBytes      BigInt
+  sha256         String
+  perceptualHash String? // images only; used to find resized copies
+  width          Int?
+  height         Int?
+  durationSecs   Float?
+  extracted      Json? // embedded metadata from ExifTool
+  uploadedById   String
+  createdAt      DateTime @default(now())
+
+  asset         Asset          @relation("AssetVersions", fields: [assetId], references: [id], onDelete: Cascade)
+  currentOf     Asset?         @relation("CurrentVersion")
+  uploadedBy    User           @relation(fields: [uploadedById], references: [id])
+  renditions    Rendition[]
+  distributions Distribution[]
+
+  @@unique([assetId, versionNumber])
+  @@index([sha256])
+  @@index([perceptualHash])
+}
+
+model Rendition {
+  id        String   @id @default(cuid())
+  versionId String
+  preset    String // thumbnail, web, meta-feed, meta-story ...
+  s3Key     String   @unique
+  mimeType  String
+  width     Int?
+  height    Int?
+  createdAt DateTime @default(now())
+
+  version AssetVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@unique([versionId, preset])
+}
+
+// ---------- Tags, metadata, collections ----------
+
+enum TagSource {
+  MANUAL
+  AUTOMATIC
+}
+
+model Tag {
+  id         String     @id @default(cuid())
+  name       String
+  vocabulary String     @default("general") // subject, campus, course, campaign, people
+  assets     AssetTag[]
+
+  @@unique([vocabulary, name])
+}
+
+model AssetTag {
+  assetId String
+  tagId   String
+  source  TagSource @default(MANUAL)
+
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  tag   Tag   @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([assetId, tagId])
+}
+
+enum MetadataFieldType {
+  TEXT
+  DATE
+  NUMBER
+  LIST
+  PERSON
+}
+
+model MetadataField {
+  id       String            @id @default(cuid())
+  name     String            @unique
+  type     MetadataFieldType
+  options  String[] // for LIST fields
+  required Boolean           @default(false)
+  values   AssetMetadata[]
+}
+
+model AssetMetadata {
+  assetId String
+  fieldId String
+  value   String
+
+  asset Asset         @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  field MetadataField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+
+  @@id([assetId, fieldId])
+}
+
+model Collection {
+  id              String   @id @default(cuid())
+  name            String
+  description     String?
+  ownerId         String
+  hubspotFolderId String? // mirrored folder under DAM/ in HubSpot Files
+  createdAt       DateTime @default(now())
+
+  owner  User              @relation(fields: [ownerId], references: [id])
+  assets CollectionAsset[]
+}
+
+model CollectionAsset {
+  collectionId String
+  assetId      String
+  addedAt      DateTime @default(now())
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  asset      Asset      @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@id([collectionId, assetId])
+}
+
+// ---------- People, rights and consent ----------
+
+enum PersonRelationship {
+  STUDENT
+  STAFF
+  TALENT
+  PUBLIC
+}
+
+model Person {
+  id           String             @id @default(cuid())
+  name         String
+  relationship PersonRelationship
+  studentId    String?
+  email        String?
+  phone        String?
+  isMinor      Boolean            @default(false) // under 18: guardian signature required
+  createdAt    DateTime           @default(now())
+
+  assetRights   AssetRight[]
+  consentEvents ConsentEvent[]
+}
+
+enum RightsType {
+  MODEL_RELEASE
+  LOCATION_RELEASE
+  LICENCE
+  CONSENT_FORM
+  MUSIC_LICENCE
+  OTHER
+}
+
+// Fixed list so share requests can be checked automatically.
+enum Channel {
+  WEBSITE
+  EMAIL
+  SOCIAL_ORGANIC
+  SOCIAL_PAID
+  PRINT
+  INTERNAL
+}
+
+model RightsRecord {
+  id                String     @id @default(cuid())
+  type              RightsType
+  holder            String // person or organisation granting the right
+  startDate         DateTime
+  expiryDate        DateTime? // null = perpetual
+  permittedChannels Channel[]
+  territories       String[]   @default(["Worldwide"])
+  permittedUses     String?
+  restrictions      String?
+  guardianSigned    Boolean    @default(false)
+  withdrawnAt       DateTime? // consent withdrawn: treated as expired immediately
+  documentS3Key     String? // signed release form or licence
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  assets        AssetRight[]
+  consentEvents ConsentEvent[]
+
+  @@index([expiryDate])
+}
+
+model AssetRight {
+  assetId        String
+  rightsRecordId String
+  personId       String? // set for model releases
+
+  asset        Asset        @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  rightsRecord RightsRecord @relation(fields: [rightsRecordId], references: [id], onDelete: Cascade)
+  person       Person?      @relation(fields: [personId], references: [id])
+
+  @@id([assetId, rightsRecordId])
+}
+
+enum ConsentAction {
+  GRANTED
+  WITHDRAWN
+  AMENDED
+}
+
+model ConsentEvent {
+  id             String        @id @default(cuid())
+  personId       String
+  rightsRecordId String
+  action         ConsentAction
+  occurredAt     DateTime      @default(now())
+  recordedById   String
+  evidenceS3Key  String?
+  note           String?
+
+  person       Person       @relation(fields: [personId], references: [id])
+  rightsRecord RightsRecord @relation(fields: [rightsRecordId], references: [id])
+  recordedBy   User         @relation(fields: [recordedById], references: [id])
+}
+
+// ---------- Workflow ----------
+
+enum ApprovalDecision {
+  APPROVED
+  REJECTED
+  CHANGES_REQUESTED
+}
+
+model Approval {
+  id         String           @id @default(cuid())
+  assetId    String
+  reviewerId String
+  decision   ApprovalDecision
+  comment    String?
+  createdAt  DateTime         @default(now())
+
+  asset    Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  reviewer User  @relation(fields: [reviewerId], references: [id])
+}
+
+// ---------- Distribution and usage ----------
+
+enum Platform {
+  HUBSPOT
+  META
+}
+
+enum DistributionStatus {
+  PENDING
+  LIVE
+  REPLACED
+  REMOVED
+  FAILED
+}
+
+model Distribution {
+  id          String             @id @default(cuid())
+  assetId     String
+  versionId   String
+  platform    Platform
+  account     String // HubSpot portal ID or Meta ad account ID
+  externalId  String? // HubSpot file ID, Meta image hash or video ID
+  externalUrl String?
+  status      DistributionStatus @default(PENDING)
+  error       String?
+  pushedAt    DateTime?
+  removedAt   DateTime?
+  createdAt   DateTime           @default(now())
+
+  asset   Asset        @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  version AssetVersion @relation(fields: [versionId], references: [id])
+  usages  Usage[]
+
+  @@unique([platform, account, externalId])
+  @@index([assetId])
+}
+
+enum UsageLocation {
+  WEB_PAGE
+  LANDING_PAGE
+  BLOG_POST
+  MARKETING_EMAIL
+  META_AD
+  SOCIAL_POST
+  OFFLINE
+}
+
+enum DetectionMethod {
+  HUBSPOT_SCAN
+  WEBSITE_CRAWL
+  META_SCAN
+  CDN_LOG
+  MANUAL
+}
+
+model Usage {
+  id             String          @id @default(cuid())
+  assetId        String
+  distributionId String?
+  locationType   UsageLocation
+  locationRef    String // URL or platform object ID
+  title          String?
+  firstSeenAt    DateTime        @default(now())
+  lastSeenAt     DateTime        @default(now())
+  removedAt      DateTime? // not seen for 14 days
+  method         DetectionMethod
+  recordedById   String? // manual entries
+  note           String?
+
+  asset        Asset         @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  distribution Distribution? @relation(fields: [distributionId], references: [id])
+  recordedBy   User?         @relation(fields: [recordedById], references: [id])
+
+  @@unique([assetId, locationType, locationRef])
+  @@index([lastSeenAt])
+}
+
+// ---------- Audit ----------
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String // e.g. asset.download, rights.update, distribution.push
+  entity    String
+  entityId  String
+  before    Json?
+  after     Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
