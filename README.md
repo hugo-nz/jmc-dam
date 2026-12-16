@@ -29,9 +29,16 @@ cp .env.example .env          # fill in Entra ID values
 docker compose up -d          # PostgreSQL + MinIO (bucket jmc-dam)
 npm install                   # also generates the Prisma client
 npm run db:migrate            # apply migrations
+npm run db:seed               # optional: sample assets, rights and usages
 npm run dev                   # web app on http://localhost:3000
 npm run worker                # background worker, in a second terminal
 ```
+
+### Without Entra ID
+
+Set `DEV_LOGIN="true"` and `NEXT_PUBLIC_DEV_LOGIN="true"` in `.env` to show a
+**Development sign-in** button that signs you in as a sample admin. It is ignored
+when `NODE_ENV=production`.
 
 ### Entra ID app registration
 

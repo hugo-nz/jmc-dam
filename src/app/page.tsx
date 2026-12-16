@@ -12,24 +12,26 @@ async function Library() {
   const { assets, expiringSoon } = await getDashboard();
 
   return (
-    <main className="mx-auto max-w-6xl p-8">
+    <main className="mx-auto w-full max-w-6xl p-8">
       <header className="mb-8 flex items-baseline justify-between">
         <h1 className="text-2xl font-semibold">Asset library</h1>
         <p className="text-sm text-neutral-500">
           Signed in as {session?.user.name} ({session?.user.role.toLowerCase().replace("_", " ")})
         </p>
       </header>
-      <p className="mb-6 text-sm">{expiringSoon} rights records expire in the next 30 days.</p>
+      <p className="mb-6 text-sm">
+        {expiringSoon === 1 ? "1 rights record expires" : `${expiringSoon} rights records expire`} in the next 30 days.
+      </p>
       <table className="w-full text-left text-sm">
         <thead className="border-b text-neutral-500">
-          <tr><th className="py-2">Title</th><th>Type</th><th>Status</th><th>Places used</th></tr>
+          <tr><th className="py-2 pr-4">Title</th><th className="pr-4">Type</th><th className="pr-4">Status</th><th>Places used</th></tr>
         </thead>
         <tbody>
           {assets.map((a) => (
             <tr key={a.id} className="border-b">
-              <td className="py-2">{a.title}</td>
-              <td>{a.type.toLowerCase()}</td>
-              <td>{STATUS_LABEL[a.status]}</td>
+              <td className="py-2 pr-4">{a.title}</td>
+              <td className="pr-4">{a.type.toLowerCase()}</td>
+              <td className="pr-4">{STATUS_LABEL[a.status]}</td>
               <td>{a._count.usages}</td>
             </tr>
           ))}
@@ -44,7 +46,7 @@ async function Library() {
 
 export default function Home() {
   return (
-    <Suspense fallback={<main className="mx-auto max-w-6xl p-8 text-neutral-500">Loading library…</main>}>
+    <Suspense fallback={<main className="mx-auto w-full max-w-6xl p-8 text-neutral-500">Loading library…</main>}>
       <Library />
     </Suspense>
   );
